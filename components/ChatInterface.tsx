@@ -1,7 +1,7 @@
 import React, { useState, useRef, useEffect } from 'react';
-import { Send, Mic, Activity, Wind, Heart, Volume2, Square } from 'lucide-react';
+import { Send, Mic, Activity, Wind, Heart, Volume2, Square, AudioLines, PhoneOff } from 'lucide-react';
 import { Message, UserProfile } from '../types';
-import { getGeminiResponse } from '../services/geminiService';
+import { getGeminiResponse, NeuroGuiaLiveSession } from '../services/geminiService';
 import { saveChatHistory } from '../services/storageService';
 
 interface ChatInterfaceProps {
@@ -21,7 +21,10 @@ const ChatInterface: React.FC<ChatInterfaceProps> = ({
   const [inputText, setInputText] = useState('');
   const [isTyping, setIsTyping] = useState(false);
   const [speakingId, setSpeakingId] = useState<string | null>(null);
+  const [isLiveActive, setIsLiveActive] = useState(false);
+  
   const messagesEndRef = useRef<HTMLDivElement>(null);
+  const liveSessionRef = useRef<NeuroGuiaLiveSession | null>(null);
 
   const scrollToBottom = () => {
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
@@ -32,10 +35,13 @@ const ChatInterface: React.FC<ChatInterfaceProps> = ({
     saveChatHistory(messages);
   }, [messages]);
 
-  // Cleanup speech synthesis on unmount
+  // Cleanup speech synthesis and live session on unmount
   useEffect(() => {
     return () => {
       window.speechSynthesis.cancel();
+      if (liveSessionRef.current) {
+          liveSessionRef.current.disconnect();
+      }
     };
   }, []);
 
@@ -73,6 +79,25 @@ const ChatInterface: React.FC<ChatInterfaceProps> = ({
     synth.speak(utterance);
   };
 
+  const toggleLiveSession = async () => {
+    if (isLiveActive) {
+      liveSessionRef.current?.disconnect();
+      liveSessionRef.current = null;
+      // Note: State update handled by callback in constructor
+    } else {
+      // Stop TTS if running
+      window.speechSynthesis.cancel();
+      setSpeakingId(null);
+
+      liveSessionRef.current = new NeuroGuiaLiveSession(
+        user,
+        (isActive) => setIsLiveActive(isActive),
+        (err) => alert(err)
+      );
+      await liveSessionRef.current.connect();
+    }
+  };
+
   const handleSendMessage = async () => {
     if (!inputText.trim()) return;
 
@@ -86,12 +111,6 @@ const ChatInterface: React.FC<ChatInterfaceProps> = ({
     setMessages(prev => [...prev, newUserMsg]);
     setInputText('');
     setIsTyping(true);
-
-    // Simple keyword detection for immediate intervention (Pre-LLM)
-    const lowerText = newUserMsg.text.toLowerCase();
-    if (lowerText.includes('panico') || lowerText.includes('ansiedad') || lowerText.includes('respirar')) {
-        // We let the AI handle the text response, but we might hint UI actions in a real app
-    }
 
     try {
       const responseText = await getGeminiResponse(newUserMsg.text, messages, user);
@@ -119,6 +138,30 @@ const ChatInterface: React.FC<ChatInterfaceProps> = ({
 
   return (
     <div className="flex flex-col h-full bg-neuro-bg relative">
+      
+      {/* Live Voice Overlay */}
+      {isLiveActive && (
+          <div className="absolute inset-0 z-40 bg-white/95 backdrop-blur-sm flex flex-col items-center justify-center animate-fade-in">
+              <div className="relative w-48 h-48 mb-8 flex items-center justify-center">
+                   <div className="absolute inset-0 bg-neuro-primary/20 rounded-full animate-pulse-slow"></div>
+                   <div className="absolute inset-4 bg-neuro-primary/10 rounded-full animate-ping opacity-20"></div>
+                   <div className="w-32 h-32 bg-gradient-to-tr from-neuro-primary to-indigo-400 rounded-full flex items-center justify-center shadow-xl z-10">
+                       <AudioLines size={48} className="text-white animate-pulse" />
+                   </div>
+              </div>
+              <h2 className="text-2xl font-bold text-neuro-text mb-2">Escuchando...</h2>
+              <p className="text-neuro-muted mb-8">Habla naturalmente con NeuroGuía</p>
+              
+              <button 
+                onClick={toggleLiveSession}
+                className="flex items-center gap-2 px-6 py-3 bg-red-100 text-red-600 rounded-full font-medium hover:bg-red-200 transition-colors"
+              >
+                <PhoneOff size={20} />
+                <span>Terminar llamada</span>
+              </button>
+          </div>
+      )}
+
       {/* Quick Actions Header/Bar */}
       <div className="bg-white/80 backdrop-blur-md p-2 border-b border-neuro-bubbleUser sticky top-0 z-10 flex justify-around shadow-sm">
         <button 
@@ -192,9 +235,19 @@ const ChatInterface: React.FC<ChatInterfaceProps> = ({
       {/* Input Area */}
       <div className="p-4 bg-white border-t border-gray-100">
         <div className="flex items-end gap-2 max-w-4xl mx-auto">
-          <button className="p-3 text-neuro-muted hover:bg-gray-100 rounded-full transition-colors hidden sm:block">
-            <Mic size={24} />
+          {/* Live Voice Button */}
+          <button 
+            onClick={toggleLiveSession}
+            className={`p-3 rounded-full transition-all shadow-sm ${
+                isLiveActive 
+                ? 'bg-red-50 text-red-500 animate-pulse' 
+                : 'text-neuro-primary bg-indigo-50 hover:bg-indigo-100'
+            }`}
+            title="Iniciar sesión de voz en vivo"
+          >
+            <AudioLines size={24} />
           </button>
+          
           <div className="flex-1 bg-neuro-bg rounded-2xl border border-gray-200 focus-within:border-neuro-primary focus-within:ring-1 focus-within:ring-neuro-primary transition-all p-2 flex items-center">
             <textarea
               value={inputText}
